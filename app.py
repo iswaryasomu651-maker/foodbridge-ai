@@ -367,6 +367,27 @@ def sync_tab1_to_tab2():
   st.session_state["p_veh"] = st.session_state["m_veh"]
 
 
+def apply_rf_shelf_life_to_state():
+  food_val = st.session_state.get("m_food", default_foods[0])
+  cooked_val = float(st.session_state.get("m_cooked", 1.5))
+  shelf_val = float(st.session_state.get("m_shelf", 6.0))
+  veh_val = int(st.session_state.get("m_veh", 1))
+
+  rf_hrs = predict_remaining_shelf_life_rf(
+      food_val, cooked_val, shelf_val, veh_val
+  )
+  st.session_state["rf_latest_hrs"] = rf_hrs
+
+  if st.session_state.get("use_rf_shelf_life", True):
+    st.session_state["m_rem"] = float(np.clip(rf_hrs, 0.2, 18.0))
+    st.session_state["p_rem_post"] = float(np.clip(rf_hrs, 0.3, 18.0))
+
+
+def on_tab1_change():
+  apply_rf_shelf_life_to_state()
+  sync_tab1_to_tab2()
+
+
 if "p_town" not in st.session_state:
   st.session_state["p_town"] = default_towns[0]
 if "p_subarea" not in st.session_state:
@@ -383,6 +404,14 @@ if "p_veh" not in st.session_state:
   st.session_state["p_veh"] = 1
 if "use_rf_shelf_life" not in st.session_state:
   st.session_state["use_rf_shelf_life"] = True
+if "rf_latest_hrs" not in st.session_state:
+  st.session_state["rf_latest_hrs"] = predict_remaining_shelf_life_rf(
+      default_foods[0], 1.5, 6.0, 1
+  )
+if "m_rem" not in st.session_state:
+  st.session_state["m_rem"] = float(
+      np.clip(st.session_state["rf_latest_hrs"], 0.2, 18.0)
+  )
 
 tab1, tab2 = st.tabs([
     "🎯 Tab 1: Sub-Area NGO Matcher",
@@ -406,20 +435,20 @@ with tab1:
     with left_in:
       st.subheader("📍 Donor Location, Food & Transport")
       m_town = st.selectbox(
-          "Town / City", default_towns, key="m_town", on_change=sync_tab1_to_tab2
+          "Town / City", default_towns, key="m_town", on_change=on_tab1_change
       )
       subarea_map = get_subareas_for_town(m_town)
       m_subarea = st.selectbox(
           "Sub-Area / Locality",
           list(subarea_map.keys()),
           key="m_subarea",
-          on_change=sync_tab1_to_tab2,
+          on_change=on_tab1_change,
       )
       m_food = st.selectbox(
           "Food Items / Type",
           default_foods,
           key="m_food",
-          on_change=sync_tab1_to_tab2,
+          on_change=on_tab1_change,
       )
       m_meals = st.slider(
           "Available Meals at Donor",
@@ -428,13 +457,25 @@ with tab1:
           320,
           10,
           key="m_meals",
-          on_change=sync_tab1_to_tab2,
+          on_change=on_tab1_change,
       )
       m_cooked = st.slider(
-          "Cooked Hours Ago", 0.0, 12.0, 1.5, 0.5, key="m_cooked"
+          "Cooked Hours Ago",
+          0.0,
+          12.0,
+          1.5,
+          0.5,
+          key="m_cooked",
+          on_change=on_tab1_change,
       )
       m_shelf = st.slider(
-          "Shelf Life (Hours)", 1.0, 24.0, 6.0, 0.5, key="m_shelf"
+          "Shelf Life (Hours)",
+          1.0,
+          24.0,
+          6.0,
+          0.5,
+          key="m_shelf",
+          on_change=on_tab1_change,
       )
       m_veh = st.selectbox(
           "Donor Transport / Vehicle Available?",
@@ -445,34 +486,27 @@ with tab1:
               else "No — Transport Needed"
           ),
           key="m_veh",
-          on_change=sync_tab1_to_tab2,
+          on_change=on_tab1_change,
       )
 
-      use_rf = st.checkbox(
-          "🌲 Predict Remaining Safe Hours with Random Forest",
+      st.checkbox(
+          "🌲 Auto-update Remaining Safe Hours via Random Forest",
           key="use_rf_shelf_life",
-          on_change=sync_tab1_to_tab2,
+          on_change=on_tab1_change,
       )
-      rf_pred_hrs = predict_remaining_shelf_life_rf(
-          m_food, m_cooked, m_shelf, m_veh
-      )
-      if use_rf:
-        st.session_state["m_rem"] = float(np.clip(rf_pred_hrs, 0.2, 18.0))
-        st.session_state["p_rem_post"] = float(np.clip(rf_pred_hrs, 0.3, 18.0))
 
       m_rem = st.slider(
           "Remaining Safe Hours",
           0.2,
           18.0,
-          value=float(st.session_state.get("m_rem", rf_pred_hrs)),
           step=0.2,
           key="m_rem",
           on_change=sync_tab1_to_tab2,
       )
-      if use_rf:
-        st.caption(
-            f"🌲 Random Forest estimated remaining shelf life: **{rf_pred_hrs:.1f} hrs**"
-        )
+      st.caption(
+          f"🌲 Random Forest predicted remaining shelf life:"
+          f" **{st.session_state['rf_latest_hrs']:.1f} hrs**"
+      )
 
     valid_p_subareas = list(
         get_subareas_for_town(st.session_state["p_town"]).keys()

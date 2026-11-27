@@ -560,7 +560,7 @@ with tab1:
             "_cap": r["ngo_capacity_meals"],
             "_composite": float(probs[i])
             + (0.08 if r["time_after_travel_hr"] > 0.5 else -0.15)
-- (0.01 * r["distance_km"]),
+            - (0.01 * r["distance_km"]),
         }
         for i, r in enumerate(ngo_calc_rows)
     ])
@@ -959,4 +959,4 @@ with tab2:
 
     if df_pickup is not None:
       with st.expander("📊 View `cleaned_ngo_pickups.csv` Sample"):
-        st.dataframe(df_pickup.head(10), width="stretch") update and give
+        st.dataframe(df_pickup.head(10), width="stretch")

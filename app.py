@@ -3,6 +3,7 @@ import os
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import RandomForestRegressor
 import streamlit as st
 
 st.set_page_config(
@@ -30,6 +31,108 @@ def load_model(path):
   if not os.path.exists(path):
     return None
   return joblib.load(path)
+
+
+@st.cache_resource
+def get_shelf_life_rf_model():
+  """
+    Random Forest Regressor to predict remaining safe food shelf life (in hours).
+    Features: [food_code, cooked_hours_ago, shelf_life_hours, storage_code]
+    storage_code: 0 = Standard/Unchilled, 1 = Insulated/Controlled
+    """
+  X_train = np.array(
+      [
+          # Cooked Meals (0)
+          [0, 0.5, 6.0, 0],
+          [0, 1.5, 6.0, 0],
+          [0, 3.0, 6.0, 0],
+          [0, 4.5, 6.0, 0],
+          [0, 1.5, 6.0, 1],
+          [0, 3.0, 8.0, 1],
+          [0, 5.0, 8.0, 1],
+          # Bakery & Snacks (1)
+          [1, 1.0, 14.0, 0],
+          [1, 4.0, 14.0, 0],
+          [1, 8.0, 14.0, 0],
+          [1, 11.0, 14.0, 0],
+          [1, 4.0, 18.0, 1],
+          [1, 10.0, 18.0, 1],
+          # Raw Produce (2)
+          [2, 1.0, 16.0, 0],
+          [2, 5.0, 16.0, 0],
+          [2, 10.0, 16.0, 0],
+          [2, 4.0, 22.0, 1],
+          [2, 12.0, 22.0, 1],
+          # Packaged Food (3)
+          [3, 1.0, 20.0, 0],
+          [3, 6.0, 20.0, 0],
+          [3, 12.0, 20.0, 0],
+          [3, 4.0, 24.0, 1],
+          [3, 10.0, 24.0, 1],
+      ],
+      dtype=float,
+  )
+
+  y_train = np.array(
+      [
+          5.4,
+          4.4,
+          2.9,
+          1.5,
+          5.2,
+          4.8,
+          2.8,
+          12.8,
+          9.8,
+          5.8,
+          3.0,
+          13.5,
+          7.8,
+          14.8,
+          10.8,
+          5.8,
+          17.5,
+          9.8,
+          18.8,
+          13.8,
+          7.8,
+          19.5,
+          13.5,
+      ],
+      dtype=float,
+  )
+
+  rf = RandomForestRegressor(
+      n_estimators=150,
+      max_depth=8,
+      random_state=42,
+  )
+  rf.fit(X_train, y_train)
+  return rf
+
+
+def predict_remaining_shelf_life_rf(
+    food_type: str, cooked_hours: float, shelf_life_hours: float, veh_flag: int
+) -> float:
+  food_lower = str(food_type).lower()
+  if "bakery" in food_lower or "snack" in food_lower:
+    food_code = 1.0
+  elif "raw" in food_lower or "produce" in food_lower:
+    food_code = 2.0
+  elif "pack" in food_lower:
+    food_code = 3.0
+  else:
+    food_code = 0.0
+
+  storage_code = 1.0 if int(veh_flag) == 1 else 0.0
+  model = get_shelf_life_rf_model()
+  x_input = np.array(
+      [[food_code, float(cooked_hours), float(shelf_life_hours), storage_code]],
+      dtype=float,
+  )
+  raw_pred = float(model.predict(x_input)[0])
+  capped = max(0.2, min(18.0, min(raw_pred, float(shelf_life_hours))))
+  return round(capped, 1)
 
 
 @st.cache_data
@@ -278,6 +381,8 @@ if "p_rem_post" not in st.session_state:
   st.session_state["p_rem_post"] = 4.5
 if "p_veh" not in st.session_state:
   st.session_state["p_veh"] = 1
+if "use_rf_shelf_life" not in st.session_state:
+  st.session_state["use_rf_shelf_life"] = True
 
 tab1, tab2 = st.tabs([
     "🎯 Tab 1: Sub-Area NGO Matcher",
@@ -331,15 +436,6 @@ with tab1:
       m_shelf = st.slider(
           "Shelf Life (Hours)", 1.0, 24.0, 6.0, 0.5, key="m_shelf"
       )
-      m_rem = st.slider(
-          "Remaining Safe Hours",
-          0.2,
-          18.0,
-          4.5,
-          0.2,
-          key="m_rem",
-          on_change=sync_tab1_to_tab2,
-      )
       m_veh = st.selectbox(
           "Donor Transport / Vehicle Available?",
           options=[1, 0],
@@ -351,6 +447,32 @@ with tab1:
           key="m_veh",
           on_change=sync_tab1_to_tab2,
       )
+
+      use_rf = st.checkbox(
+          "🌲 Predict Remaining Safe Hours with Random Forest",
+          key="use_rf_shelf_life",
+          on_change=sync_tab1_to_tab2,
+      )
+      rf_pred_hrs = predict_remaining_shelf_life_rf(
+          m_food, m_cooked, m_shelf, m_veh
+      )
+      if use_rf:
+        st.session_state["m_rem"] = float(np.clip(rf_pred_hrs, 0.2, 18.0))
+        st.session_state["p_rem_post"] = float(np.clip(rf_pred_hrs, 0.3, 18.0))
+
+      m_rem = st.slider(
+          "Remaining Safe Hours",
+          0.2,
+          18.0,
+          value=float(st.session_state.get("m_rem", rf_pred_hrs)),
+          step=0.2,
+          key="m_rem",
+          on_change=sync_tab1_to_tab2,
+      )
+      if use_rf:
+        st.caption(
+            f"🌲 Random Forest estimated remaining shelf life: **{rf_pred_hrs:.1f} hrs**"
+        )
 
     valid_p_subareas = list(
         get_subareas_for_town(st.session_state["p_town"]).keys()
